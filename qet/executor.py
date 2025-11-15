@@ -11,14 +11,18 @@ def _build_download_command(conf: Dict, context: Dict) -> str:
     destination = context.get("destination_path")
 
     if tool == "wget":
-        if destination: return f"wget -q '{source_url}' -O '{destination}'"
-        else: return f"wget -qO- '{source_url}' | sudo bash"
-    else: # Default to curl
-        if destination: return f"curl -fsSL '{source_url}' -o '{destination}'"
-        else: return f"curl -fsSL '{source_url}' | sudo bash"
+        if destination:
+            return f"wget -q '{source_url}' -O '{destination}'"
+        else:
+            return f"wget -qO- '{source_url}'"
+    else:  # Default to curl
+        if destination:
+            return f"curl -fsSL '{source_url}' -o '{destination}'"
+        else:
+            return f"curl -fsSL '{source_url}'"
 
 def execute(method_name: str, action: str, conf: Dict, method_definitions: Dict, context: Dict) -> bool:
-    """Executes a command based on the "Plumbing First" strategy."""
+    """Executes a command with improved security."""
     method = method_definitions.get(method_name, {})
     cmd_template = method.get(f"{action}_plumbing") or method.get(f"{action}_raw")
 
@@ -26,26 +30,41 @@ def execute(method_name: str, action: str, conf: Dict, method_definitions: Dict,
         print(f"--- ERROR: No command defined for action '{action}' with method '{method_name}'.", file=sys.stderr)
         return False
 
+    use_shell = False
     if method_name in ["appimage", "script"]:
         if "source_url" in context:
             context["download_command"] = _build_download_command(conf, context)
+            if "destination_path" not in context:
+                use_shell = True # Piping requires shell
         else:
             print(f"--- ERROR: source_url is missing for method '{method_name}'.", file=sys.stderr)
             return False
 
     command = cmd_template.format(**context)
+
+    if use_shell:
+        print(f"--- WARNING: The following command will be executed with shell access: `{command}`")
+        if input("    Continue? (y/N): ").lower() != 'y':
+            print("--- Aborted by user.")
+            return False
+
     print(f"--- Running command: `{command}`")
     try:
+        # Use shell=True only when necessary (e.g., for pipes)
+        command_to_run = command if use_shell else command.split()
         process = subprocess.run(
-            command, shell=True, check=True, capture_output=True, text=True
+            command_to_run, shell=use_shell, check=True, capture_output=True, text=True
         )
         if process.stdout: print(process.stdout)
         if process.stderr: print(process.stderr, file=sys.stderr)
         return True
-    except subprocess.CalledProcessError as e:
-        print(f"\n--- ERROR: Command failed with exit code {e.returncode}.", file=sys.stderr)
-        if e.stdout: print(e.stdout, file=sys.stderr)
-        if e.stderr: print(e.stderr, file=sys.stderr)
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        if isinstance(e, FileNotFoundError):
+            print(f"\n--- ERROR: Command not found: {e.filename}", file=sys.stderr)
+        else: # CalledProcessError
+            print(f"\n--- ERROR: Command failed with exit code {e.returncode}.", file=sys.stderr)
+            if e.stdout: print(e.stdout, file=sys.stderr)
+            if e.stderr: print(e.stderr, file=sys.stderr)
         return False```
 
 ---
